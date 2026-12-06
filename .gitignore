@@ -1,0 +1,8 @@
+.DS_Store
+.Rproj.user/
+.Rhistory
+.RData
+rsconnect/
+data-raw/raw/*.json
+slides/slides.html
+slides/slides_files/

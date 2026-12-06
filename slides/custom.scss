@@ -1,0 +1,9 @@
+/*-- scss:defaults --*/
+$presentation-heading-color: #1f3b63;
+$link-color: #2a6fdb;
+$presentation-font-size-root: 30px;
+
+/*-- scss:rules --*/
+.reveal table { font-size: 0.75em; }
+.reveal .slide h2 { margin-bottom: 0.4em; }
+.reveal pre code { font-size: 0.6em; line-height: 1.3; }

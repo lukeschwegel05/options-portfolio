@@ -1,0 +1,299 @@
+---
+title: "Selling Options: Income or Illusion?"
+subtitle: "Backtesting covered calls and cash-secured puts on 25 US stocks, 2015–2026"
+author: "Luke Schwegel"
+institute: "STAT 440: Statistical Data Management · University of Illinois Urbana-Champaign"
+date: "2026-12-06"
+date-format: "MMMM D, YYYY"
+format:
+  revealjs:
+    theme: [default, custom.scss]
+    slide-number: true
+    transition: fade
+    width: 1280
+    height: 720
+    embed-resources: true
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup}
+library(dplyr)
+library(ggplot2)
+library(scales)
+
+# Data are read from the public GitHub repo, so this file runs on any computer
+data_url  <- "https://raw.githubusercontent.com/lukeschwegel05/options-portfolio/main/app/data/"
+trades    <- readRDS(url(paste0(data_url, "trades.rds")))
+companies <- read.csv(paste0(data_url, "companies.csv"))
+
+cagr <- function(r) prod(1 + r)^(12 / length(r)) - 1
+max_dd <- function(r) { w <- cumprod(1 + r); min(w / cummax(w) - 1) }
+pct <- function(x, d = 1) percent(x, accuracy = 10^-d)
+
+# Equal-weight portfolio of all 25 stocks for one strategy / strike distance
+port <- function(st, otm) {
+  trades |>
+    filter(strategy == st, otm_pct == otm) |>
+    group_by(month) |>
+    summarise(strat = mean(strat_ret), hold = mean(hold_ret),
+              premium = mean(premium_yield), vix = first(vix), .groups = "drop")
+}
+cc  <- port("Covered Call", 5)
+csp <- port("Cash-Secured Put", 5)
+
+stats <- function(p) list(
+  cagr = cagr(p$strat), hold = cagr(p$hold), win = mean(p$strat > 0),
+  vol = sd(p$strat) * sqrt(12), hold_vol = sd(p$hold) * sqrt(12),
+  dd = max_dd(p$strat), hold_dd = max_dd(p$hold), prem = mean(p$premium)
+)
+s_cc <- stats(cc); s_csp <- stats(csp)
+
+theme_set(theme_minimal(base_size = 18) +
+            theme(panel.grid.minor = element_blank(), legend.position = "top"))
+blue <- "#2a6fdb"; grey <- "#9aa5b1"; red <- "#c0392b"
+```
+
+## Why this matters
+
+- Brokerages and social media pitch **option selling** as "getting paid to wait": steady monthly income from stocks you own or want to own.
+- Retail options trading has exploded; covered-call ETFs now hold tens of billions of dollars.
+- Option sellers **win most months**, but every win is small, and losses can be large.
+- If the income is real *and* worth the risk, it is a useful tool. If not, millions of investors are trading upside for an illusion.
+
+## Two ways to sell options
+
+:::: {.columns}
+::: {.column width="50%"}
+### Covered call
+- Own 100 shares
+- **Sell** a call above today's price
+- Keep the premium; if the stock rockets past the strike, you give up the gains above it
+- *Bet:* the stock won't rise much
+:::
+::: {.column width="50%"}
+### Cash-secured put
+- Set aside cash equal to the strike
+- **Sell** a put below today's price
+- Keep the premium; if the stock falls under the strike, you must buy it there
+- *Bet:* the stock won't fall much
+:::
+::::
+
+## The questions
+
+1. **Income:** How much premium does selling options actually pay each month?
+2. **Performance:** Does that income beat simply buying and holding the stock?
+3. **Risk:** How often do sellers win, and what happens in a crash?
+4. **Fear:** Does the market's fear level (the VIX) change the payoff?
+5. **Choices:** How much does the strike distance matter, and for which stocks does it work?
+
+# Data
+
+## Data sources
+
+| Source | What | Access |
+|---|---|---|
+| Yahoo Finance chart API | Daily adjusted prices, 25 large US stocks | Public JSON endpoint |
+| FRED (St. Louis Fed) | VIX index, `VIXCLS` | Public CSV |
+| FRED (St. Louis Fed) | 3-month T-bill rate, `DTB3` | Public CSV |
+| Company filings | Headquarters city + coordinates | Hand-collected |
+
+25 companies across 8 sectors: Apple, Microsoft, NVIDIA, Amazon, Tesla, JPMorgan, ExxonMobil, Coca-Cola, Boeing, and more.
+
+## Variables and size
+
+:::: {.columns}
+::: {.column width="55%"}
+**Raw data**
+
+- `r format(76500, big.mark = ",")` daily price rows (Sep 2014 – Oct 2026)
+- ~3,000 daily VIX values, ~3,000 T-bill rates
+
+**Final trade table** (`trades.rds`)
+
+- **`r format(nrow(trades), big.mark = ",")` simulated trades** = 25 stocks × `r n_distinct(trades$month)` months × 2 strategies × 11 strike distances
+- 19 variables per trade
+:::
+::: {.column width="45%"}
+**Key variables**
+
+- `S0`, `S1`: price at entry / exit
+- `K`: strike price
+- `sigma`: trailing volatility
+- `vix`, `r`: fear index, risk-free rate
+- `premium`, `premium_yield`
+- `assigned`: did the option finish in the money?
+- `strat_ret`, `hold_ret`: monthly returns
+:::
+::::
+
+## Data limitations
+
+- **Modeled premiums.** Free historical option quotes don't exist at this scale, so premiums come from the Black-Scholes formula. Real implied volatility usually runs *above* realized volatility, so real premiums would often be somewhat higher.
+- **Survivorship bias.** All 25 companies are today's giants; buy-and-hold looks better than it would have in 2015.
+- **Frictionless trading.** No commissions, bid-ask spreads, taxes, or early assignment.
+- **One period.** 2015–2026 was mostly a strong bull market, which favors holding stocks.
+
+# ETL Methods
+
+## Extract
+
+- `01_extract.R` downloads everything with **R only**, so the project is fully reproducible:
+  - Loops over 25 tickers, calls the Yahoo Finance JSON API with `download.file()`, parses it with `jsonlite::fromJSON()`
+  - Pulls `VIXCLS` and `DTB3` CSVs from FRED
+  - Saves untouched raw files to `data-raw/raw/`
+
+```{.r code-line-numbers="false"}
+fetch_yahoo <- function(ticker) {
+  url <- sprintf(".../v8/finance/chart/%s?period1=%d&period2=%d&interval=1d", ticker, start, end)
+  download.file(url, dest, headers = c("User-Agent" = "Mozilla/5.0"))
+  res <- fromJSON(dest)$chart$result
+  tibble(ticker, date = as.Date(as.POSIXct(res$timestamp[[1]])), adjclose = ...)
+}
+```
+
+## Transform
+
+- **Volatility:** trailing 63-day standard deviation of log returns × √252, using only past data (no lookahead)
+- **Monthly schedule:** first trading day of each month → first trading day of the next
+- **Join** the latest VIX and T-bill rate known on each entry date (`findInterval`)
+- **Expand** with `tidyr::crossing()` to 2 strategies × 11 strike distances (0–10%)
+- **Price** each option with Black-Scholes; compute assignment and returns:
+
+$$\text{Covered call: } \frac{\min(S_1, K) - S_0 + \text{premium}}{S_0} \qquad \text{Put: } \frac{\text{premium} - \max(K - S_1, 0) + \text{interest}}{K}$$
+
+## Load and visualize
+
+- **Load:** compressed `trades.rds` (2 MB) plus small CSVs, read once at dashboard startup
+- **Shiny dashboard** (`bslib`): 4 tabs, 5 inputs, live summaries
+  - `plotly` growth curves, VIX scatter, strike trade-off
+  - `DT` searchable leaderboard and trade log
+  - `leaflet` map of company headquarters
+- **These slides** recompute every number from the same `trades.rds`, so the products always agree
+
+# Discoveries
+
+## Sellers win most months
+
+```{r win-rates}
+#| fig-height: 4.6
+#| fig-width: 11
+wr <- trades |>
+  filter(otm_pct %in% c(0, 5, 10)) |>
+  group_by(strategy, otm_pct) |>
+  summarise(win = mean(strat_ret > 0), .groups = "drop") |>
+  mutate(otm = factor(paste0(otm_pct, "% OTM"), levels = c("0% OTM", "5% OTM", "10% OTM")))
+ggplot(wr, aes(otm, win, fill = strategy)) +
+  geom_col(position = position_dodge(0.75), width = 0.7) +
+  geom_text(aes(label = pct(win, 0)), position = position_dodge(0.75), vjust = -0.4, size = 6) +
+  scale_y_continuous(labels = percent, limits = c(0, 1)) +
+  scale_fill_manual(values = c("Covered Call" = blue, "Cash-Secured Put" = "#e67e22")) +
+  labs(x = NULL, y = "Share of stock-months with a profit", fill = NULL)
+```
+
+Selling a 5% out-of-the-money put made money in **`r pct(mean(trades$strat_ret[trades$strategy == "Cash-Secured Put" & trades$otm_pct == 5] > 0), 0)`** of stock-months.
+
+## …but holding the stock grew faster
+
+```{r equity}
+#| fig-height: 4.8
+#| fig-width: 11
+eq <- bind_rows(
+  cc  |> transmute(month, value = 10000 * cumprod(1 + strat), series = "Covered calls (5% OTM)"),
+  csp |> transmute(month, value = 10000 * cumprod(1 + strat), series = "Cash-secured puts (5% OTM)"),
+  cc  |> transmute(month, value = 10000 * cumprod(1 + hold),  series = "Buy & hold")
+)
+ggplot(eq, aes(month, value, color = series)) +
+  geom_line(linewidth = 1.3) +
+  scale_y_continuous(labels = dollar) +
+  scale_color_manual(values = c(grey, "#e67e22", blue)) +
+  labs(x = NULL, y = "Growth of $10,000", color = NULL)
+```
+
+Per year: buy & hold **`r pct(s_cc$hold)`**, covered calls **`r pct(s_cc$cagr)`**, cash-secured puts **`r pct(s_csp$cagr)`**.
+
+## What you get in return: a smoother ride
+
+```{r risk-table}
+tibble(
+  Metric = c("Growth per year", "Volatility per year", "Worst drawdown", "Months with a profit", "Avg premium / month"),
+  `Buy & hold` = c(pct(s_cc$hold), pct(s_cc$hold_vol), pct(s_cc$hold_dd), pct(mean(cc$hold > 0), 0), "—"),
+  `Covered call` = c(pct(s_cc$cagr), pct(s_cc$vol), pct(s_cc$dd), pct(s_cc$win, 0), pct(s_cc$prem, 2)),
+  `Cash-secured put` = c(pct(s_csp$cagr), pct(s_csp$vol), pct(s_csp$dd), pct(s_csp$win, 0), pct(s_csp$prem, 2))
+) |>
+  knitr::kable(align = "lrrr")
+```
+
+<br>Option selling **trades upside for stability**: lower volatility and shallower drawdowns, but lower growth in a rising market.
+
+## Rocket stocks punish option sellers
+
+```{r edge-by-stock}
+#| fig-height: 5.2
+#| fig-width: 11
+edge <- trades |>
+  filter(strategy == "Covered Call", otm_pct == 5) |>
+  group_by(ticker) |>
+  summarise(edge = cagr(strat_ret) - cagr(hold_ret), .groups = "drop") |>
+  arrange(edge)
+ggplot(edge, aes(reorder(ticker, edge), edge, fill = edge > 0)) +
+  geom_col() +
+  scale_fill_manual(values = c(red, blue), guide = "none") +
+  scale_y_continuous(labels = percent) +
+  labs(x = NULL, y = "Covered call minus buy & hold, per year") +
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, size = 13))
+```
+
+Covered calls helped on slow, choppy stocks (NKE, PG, WFC, KO) and cost the most on NVDA, TSLA, and other big winners.
+
+## Fear pays more, and the risk is real
+
+```{r vix}
+#| fig-height: 4.8
+#| fig-width: 11
+ggplot(cc, aes(vix, premium, color = strat > 0)) +
+  geom_point(size = 3, alpha = 0.8) +
+  geom_smooth(aes(group = 1), method = "lm", se = FALSE, color = "black", linewidth = 0.8) +
+  scale_y_continuous(labels = percent) +
+  scale_color_manual(values = c(red, blue), labels = c("Loss", "Profit")) +
+  labs(x = "VIX at entry", y = "Avg premium (covered call, 5% OTM)", color = NULL)
+```
+
+Correlation **`r round(cor(cc$vix, cc$premium), 2)`**: premiums roughly double when the VIX tops 25. That's the market charging for crash risk (e.g., BA lost about 50% in March 2020).
+
+# Conclusions
+
+## Implications
+
+- **The income is real.** About 1.4–1.5% of capital per month at a 5% strike, collected in most months.
+- **It isn't free money.** Over 2015–2026, both strategies grew more slowly than simply holding the same stocks, because they cap the big up-months that drive long-run returns.
+- **It is a risk-reduction tool, not a return booster.** Sellers swap growth for lower volatility and smaller drawdowns.
+
+## Recommendations
+
+- Treat option selling as **insurance you sell to others**: get paid for calm markets, and expect to pay out in storms.
+- Prefer **slow, range-bound stocks** for covered calls; avoid capping high-growth names.
+- Use **farther strikes** (larger % OTM) on covered calls to keep more upside.
+- Compare against **buy-and-hold at the same risk level**, not just against "how often did I win?"
+
+## Future work
+
+- Replace modeled premiums with **real option quotes** (for example, OptionMetrics through the university library)
+- Add trading costs, taxes, and early assignment
+- Test bear markets (2000–2002, 2008) and a survivorship-free stock list
+- Try **rules that adapt**: sell only when the VIX is high, or roll the strike based on trend
+
+## Thank you
+
+<br>
+
+- **Live dashboard:** <https://clickd-stat440.shinyapps.io/options-dashboard/>
+- **Code + data pipeline:** `01_extract.R` → `02_transform.R` → `app.R` / `slides.qmd`
+- Data: Yahoo Finance; Federal Reserve Bank of St. Louis (FRED): VIXCLS, DTB3
+
+<br>
+
+**Questions?**
