@@ -29,7 +29,7 @@ Everything is done from RStudio, following the course video.
 2. **Dashboard → shinyapps.io:** open `app/app.R`, click **Run App**, then click the blue
    **Publish** button. Live at: <https://clickd-stat440.shinyapps.io/options-dashboard/>
 3. **Slides → RPubs:** open `slides/slides.qmd`, click **Render**, then **Publish** → **RPubs**.
-   Give it a title and description, then click Continue.
+   Give it a title and description, then click Continue. Live at: <https://rpubs.com/lukes123/1481072>
 4. **Check** each URL in an incognito window, so you know it works without being logged in.
 5. **Canvas:** submit each URL on the "Website URL" tab with a comment saying which product it is,
    and upload `app/app.R` and `slides/slides.qmd`.
