@@ -26,7 +26,9 @@ library(scales)
 
 # Data are read from the public GitHub repo, so this file runs on any computer
 data_url  <- "https://raw.githubusercontent.com/lukeschwegel05/options-portfolio/main/app/data/"
-trades    <- readRDS(url(paste0(data_url, "trades.rds")))
+rds_file  <- tempfile(fileext = ".rds")
+download.file(paste0(data_url, "trades.rds"), rds_file, mode = "wb", quiet = TRUE)
+trades    <- readRDS(rds_file)
 companies <- read.csv(paste0(data_url, "companies.csv"))
 
 cagr <- function(r) prod(1 + r)^(12 / length(r)) - 1
@@ -291,7 +293,8 @@ Correlation **`r round(cor(cc$vix, cc$premium), 2)`**: premiums roughly double w
 <br>
 
 - **Live dashboard:** <https://clickd-stat440.shinyapps.io/options-dashboard/>
-- **Code + data pipeline:** `01_extract.R` → `02_transform.R` → `app.R` / `slides.qmd`
+- **Code + data:** <https://github.com/lukeschwegel05/options-portfolio>
+- **Pipeline:** `01_extract.R` → `02_transform.R` → `app.R` / `slides.qmd`
 - Data: Yahoo Finance; Federal Reserve Bank of St. Louis (FRED): VIXCLS, DTB3
 
 <br>

@@ -7,6 +7,10 @@ stocks from Jan 2015 to Sep 2026, and compares them with simply buying and holdi
 
 ## Reproduce
 
+The slides and app read `trades.rds` and `companies.csv` straight from this public repo
+(`raw.githubusercontent.com/.../app/data/`), so they run on any computer with no local files.
+To rebuild the data from scratch:
+
 ```r
 # from this folder
 source("data-raw/01_extract.R")    # Extract: Yahoo Finance prices, FRED VIX + T-bill

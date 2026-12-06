@@ -17,7 +17,15 @@ data_url <- "https://raw.githubusercontent.com/lukeschwegel05/options-portfolio/
 load_data <- function(read, file) {
   tryCatch(read(paste0(data_url, file)), error = function(e) read(file.path("data", file)))
 }
-trades    <- load_data(function(f) if (startsWith(f, "http")) readRDS(url(f)) else readRDS(f), "trades.rds")
+read_rds <- function(f) {
+  if (startsWith(f, "http")) {
+    tmp <- tempfile(fileext = ".rds")
+    download.file(f, tmp, mode = "wb", quiet = TRUE)
+    f <- tmp
+  }
+  readRDS(f)
+}
+trades    <- load_data(read_rds, "trades.rds")
 companies <- load_data(read.csv, "companies.csv")
 
 sectors   <- sort(unique(companies$sector))
